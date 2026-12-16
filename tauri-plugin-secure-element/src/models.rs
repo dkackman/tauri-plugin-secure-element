@@ -48,7 +48,7 @@ pub struct PingResponse {
 }
 
 /// Request to generate a new non-ephemeral key in the Secure Enclave
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateSecureKeyRequest {
     /// The name/identifier for this key. Must be unique.
@@ -56,6 +56,14 @@ pub struct GenerateSecureKeyRequest {
     /// Authentication mode for key operations (default: PinOrBiometric)
     #[serde(default)]
     pub auth_mode: AuthenticationMode,
+    /// Signing curve (default: P-256). P-384 and P-521 need the Android TEE;
+    /// every other platform rejects them with `unsupported`. Never substituted.
+    #[serde(default)]
+    pub curve: EcCurve,
+    /// On Android, reject and remove a newly generated software-backed key.
+    /// P-384 and P-521 always require a verified TEE. Unsupported on other platforms.
+    #[serde(default)]
+    pub require_hardware: bool,
 }
 
 /// NIST signing curve. Each curve fixes the digest used by `sign_with_key`.
@@ -73,63 +81,38 @@ pub enum EcCurve {
     P521,
 }
 
-/// Optional generation constraints. The default preserves legacy behavior.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct GenerateKeyOptions {
-    pub curve: EcCurve,
-    /// On Android reject and remove a newly generated software-backed key.
-    /// P-384 and P-521 always require a verified TEE. Unsupported on other platforms.
-    pub require_hardware: bool,
-}
-
-// Keep old Rust struct literals source-compatible. JSON requests use flat fields.
-#[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct GenerateKeyPayload {
-    #[serde(flatten)]
-    pub request: GenerateSecureKeyRequest,
-    #[serde(flatten)]
-    pub options: GenerateKeyOptions,
-}
-
 #[cfg(test)]
 mod generate_key_tests {
     use super::*;
 
     #[test]
-    fn legacy_payload_uses_default_options() {
-        let p: GenerateKeyPayload = serde_json::from_str(r#"{"keyName":"key"}"#).unwrap();
-        assert_eq!(p.options, GenerateKeyOptions::default());
-        assert_eq!(p.options.curve, EcCurve::P256);
-        assert!(!p.options.require_hardware);
+    fn legacy_request_defaults_to_p256_without_hardware_requirement() {
+        let r: GenerateSecureKeyRequest = serde_json::from_str(r#"{"keyName":"key"}"#).unwrap();
+        assert_eq!(r.curve, EcCurve::P256);
+        assert!(!r.require_hardware);
     }
 
     #[test]
-    fn generation_options_reach_android_as_flat_fields() {
+    fn curve_and_hardware_requirement_reach_the_platform_as_flat_fields() {
         for (name, curve) in [
             ("P-256", EcCurve::P256),
             ("P-384", EcCurve::P384),
             ("P-521", EcCurve::P521),
         ] {
             let value = serde_json::json!({"keyName":"key","authMode":"none","curve":name,"requireHardware":true});
-            let p: GenerateKeyPayload = serde_json::from_value(value.clone()).unwrap();
-            assert_eq!(
-                p.options,
-                GenerateKeyOptions {
-                    curve,
-                    require_hardware: true
-                }
-            );
-            assert_eq!(serde_json::to_value(p).unwrap(), value);
+            let r: GenerateSecureKeyRequest = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(r.curve, curve);
+            assert!(r.require_hardware);
+            assert_eq!(serde_json::to_value(r).unwrap(), value);
         }
     }
 
     #[test]
     fn unknown_curve_is_never_defaulted() {
-        assert!(
-            serde_json::from_str::<GenerateKeyPayload>(r#"{"keyName":"key","curve":"P-512"}"#)
-                .is_err()
-        );
+        assert!(serde_json::from_str::<GenerateSecureKeyRequest>(
+            r#"{"keyName":"key","curve":"P-512"}"#
+        )
+        .is_err());
     }
 }
 

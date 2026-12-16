@@ -13,6 +13,26 @@ pub const MAX_PUBLIC_KEY_FILTER_LENGTH: usize = 256;
 /// Minimum allowed length for a public key filter (in characters)
 pub const MIN_PUBLIC_KEY_FILTER_LENGTH: usize = 20;
 
+/// P-384, P-521 and `require_hardware` exist only on Android. The other backends
+/// check this first, so they can never ignore the request and make a P-256 key.
+#[cfg(any(desktop, target_os = "ios"))]
+pub fn validate_p256_only(request: &crate::GenerateSecureKeyRequest) -> Result<(), Error> {
+    use crate::{EcCurve, ErrorCode};
+    if request.curve != EcCurve::P256 {
+        return Err(Error::platform(
+            ErrorCode::Unsupported,
+            "This platform supports P-256 only",
+        ));
+    }
+    if request.require_hardware {
+        return Err(Error::platform(
+            ErrorCode::Unsupported,
+            "requireHardware is only available on Android",
+        ));
+    }
+    Ok(())
+}
+
 /// Rules:
 /// - Must be between 1 and 64 bytes (UTF-8 encoded)
 /// - Must contain only alphanumeric characters, hyphens, and underscores
@@ -163,6 +183,27 @@ pub fn validate_public_key_filter(public_key: &str) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(desktop, target_os = "ios"))]
+    #[test]
+    fn non_android_backends_accept_only_default_p256() {
+        use crate::{EcCurve, ErrorCode, GenerateSecureKeyRequest};
+        let request = |curve, require_hardware| GenerateSecureKeyRequest {
+            key_name: "key".into(),
+            curve,
+            require_hardware,
+            ..Default::default()
+        };
+        assert!(validate_p256_only(&request(EcCurve::P256, false)).is_ok());
+        for (curve, require_hardware) in [
+            (EcCurve::P384, false),
+            (EcCurve::P521, false),
+            (EcCurve::P256, true),
+        ] {
+            let err = validate_p256_only(&request(curve, require_hardware)).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Unsupported);
+        }
+    }
 
     #[test]
     fn test_valid_key_names() {

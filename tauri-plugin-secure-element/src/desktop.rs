@@ -411,6 +411,7 @@ impl<R: Runtime> SecureElement<R> {
         &self,
         payload: GenerateSecureKeyRequest,
     ) -> crate::Result<GenerateSecureKeyResponse> {
+        crate::validation::validate_p256_only(&payload)?;
         #[cfg(target_os = "macos")]
         {
             use std::ffi::CString;

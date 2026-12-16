@@ -319,8 +319,8 @@ There is no automatic curve fallback. Other platforms reject larger curves with
 A generic provider error (`internal`) is inconclusive, even when Android wraps a
 hardware limitation. Check the result of generation for the requested key, since
 `checkSecureElementSupport()` describes the device's strongest tier across curves.
-The native Rust equivalent is
-`generate_secure_key_with_options(request, GenerateKeyOptions { curve: EcCurve::P521, require_hardware: true })`.
+In Rust, set the same fields on the request:
+`generate_secure_key(GenerateSecureKeyRequest { key_name, curve: EcCurve::P521, require_hardware: true, ..Default::default() })`.
 Keep bindings and native code on matching versions as older plugins may ignore new options.
 
 **Returns:** `Promise<GenerateSecureKeyResult>`

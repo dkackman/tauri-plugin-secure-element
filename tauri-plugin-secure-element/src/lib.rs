@@ -96,37 +96,6 @@ mod stub {
 #[cfg(not(any(desktop, mobile)))]
 use stub::SecureElement;
 
-impl<R: Runtime> SecureElement<R> {
-    /// Generate a key with explicit constraints. Never substitute another curve.
-    pub fn generate_secure_key_with_options(
-        &self,
-        request: GenerateSecureKeyRequest,
-        options: GenerateKeyOptions,
-    ) -> Result<GenerateSecureKeyResponse> {
-        validation::validate_key_name(&request.key_name)?;
-        #[cfg(target_os = "android")]
-        {
-            self.generate_android_key(GenerateKeyPayload { request, options })
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            if options.curve != EcCurve::P256 {
-                return Err(Error::platform(
-                    ErrorCode::Unsupported,
-                    "This platform supports P-256 only",
-                ));
-            }
-            if options.require_hardware {
-                return Err(Error::platform(
-                    ErrorCode::Unsupported,
-                    "requireHardware is only available on Android",
-                ));
-            }
-            self.generate_secure_key(request)
-        }
-    }
-}
-
 /// Extensions to [`tauri::App`], [`tauri::AppHandle`] and [`tauri::Window`] to access the secure-element APIs.
 pub trait SecureElementExt<R: Runtime> {
     fn secure_element(&self) -> &SecureElement<R>;

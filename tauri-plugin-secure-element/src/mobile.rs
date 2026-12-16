@@ -38,16 +38,9 @@ impl<R: Runtime> SecureElement<R> {
         &self,
         payload: GenerateSecureKeyRequest,
     ) -> crate::Result<GenerateSecureKeyResponse> {
-        self.0
-            .run_mobile_plugin("generateSecureKey", payload)
-            .map_err(Into::into)
-    }
-
-    #[cfg(target_os = "android")]
-    pub(crate) fn generate_android_key(
-        &self,
-        payload: GenerateKeyPayload,
-    ) -> crate::Result<GenerateSecureKeyResponse> {
+        // Swift reads only keyName and authMode, so it would make a P-256 key.
+        #[cfg(target_os = "ios")]
+        crate::validation::validate_p256_only(&payload)?;
         self.0
             .run_mobile_plugin("generateSecureKey", payload)
             .map_err(Into::into)
