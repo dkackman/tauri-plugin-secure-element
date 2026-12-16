@@ -13,11 +13,16 @@ pub const MAX_PUBLIC_KEY_FILTER_LENGTH: usize = 256;
 /// Minimum allowed length for a public key filter (in characters)
 pub const MIN_PUBLIC_KEY_FILTER_LENGTH: usize = 20;
 
-/// P-384, P-521 and `require_hardware` exist only on Android. The other backends
-/// check this first, so they can never ignore the request and make a P-256 key.
-#[cfg(any(desktop, target_os = "ios"))]
-pub fn validate_p256_only(request: &crate::GenerateSecureKeyRequest) -> Result<(), Error> {
+/// Whether this platform can generate the requested key. Android supports every curve
+/// and `require_hardware`. The others support only default P-256 and reject the rest
+/// rather than ignore it: Swift, for one, decodes only keyName and authMode and would
+/// silently make a P-256 key.
+#[cfg(any(desktop, mobile))]
+pub fn validate_generate_request(request: &crate::GenerateSecureKeyRequest) -> Result<(), Error> {
     use crate::{EcCurve, ErrorCode};
+    if cfg!(target_os = "android") {
+        return Ok(());
+    }
     if request.curve != EcCurve::P256 {
         return Err(Error::platform(
             ErrorCode::Unsupported,
@@ -184,7 +189,7 @@ pub fn validate_public_key_filter(public_key: &str) -> Result<String, Error> {
 mod tests {
     use super::*;
 
-    #[cfg(any(desktop, target_os = "ios"))]
+    #[cfg(all(any(desktop, mobile), not(target_os = "android")))]
     #[test]
     fn non_android_backends_accept_only_default_p256() {
         use crate::{EcCurve, ErrorCode, GenerateSecureKeyRequest};
@@ -194,13 +199,13 @@ mod tests {
             require_hardware,
             ..Default::default()
         };
-        assert!(validate_p256_only(&request(EcCurve::P256, false)).is_ok());
+        assert!(validate_generate_request(&request(EcCurve::P256, false)).is_ok());
         for (curve, require_hardware) in [
             (EcCurve::P384, false),
             (EcCurve::P521, false),
             (EcCurve::P256, true),
         ] {
-            let err = validate_p256_only(&request(curve, require_hardware)).unwrap_err();
+            let err = validate_generate_request(&request(curve, require_hardware)).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Unsupported);
         }
     }
