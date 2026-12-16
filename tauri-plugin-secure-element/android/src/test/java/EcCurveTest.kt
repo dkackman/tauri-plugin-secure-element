@@ -2,6 +2,7 @@ package net.kackman.secureelement
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigInteger
@@ -9,6 +10,8 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
 
 class EcCurveTest {
     @Test
@@ -51,6 +54,36 @@ class EcCurveTest {
         val high = BigInteger.ONE.shiftLeft(520)
         assertArrayEquals(byteArrayOf(1) + ByteArray(65), EcCurve.P521.coordinate(high))
         assertArrayEquals(ByteArray(65) + byteArrayOf(1), EcCurve.P521.coordinate(BigInteger.ONE))
+    }
+
+    @Test
+    fun `a 256-bit key is P-256 even when its provider spec does not compare equal`() {
+        val key = skewed(generate("secp256r1"))
+        assertEquals(EcCurve.P256, EcCurve.fromKey(key))
+        assertEquals(65, EcCurve.uncompressedPoint(key)?.size)
+    }
+
+    @Test
+    fun `larger curves still require an exact parameter match`() {
+        val key = generate("secp384r1")
+        assertEquals(EcCurve.P384, EcCurve.fromKey(key))
+        assertNull(EcCurve.fromKey(skewed(key)))
+    }
+
+    private fun generate(name: String): ECPublicKey {
+        val generator = KeyPairGenerator.getInstance("EC")
+        generator.initialize(ECGenParameterSpec(name))
+        return generator.generateKeyPair().public as ECPublicKey
+    }
+
+    // Stands in for a provider whose ECParameterSpec does not compare equal to the JVM's.
+    private fun skewed(key: ECPublicKey): ECPublicKey {
+        val p = key.params
+        val generator = ECPoint(p.generator.affineX, p.generator.affineY + BigInteger.ONE)
+        val spec = ECParameterSpec(p.curve, generator, p.order, p.cofactor)
+        return object : ECPublicKey by key {
+            override fun getParams(): ECParameterSpec = spec
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)

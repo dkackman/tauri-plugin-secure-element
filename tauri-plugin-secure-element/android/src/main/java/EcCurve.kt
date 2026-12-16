@@ -42,6 +42,11 @@ internal enum class EcCurve(
         fun fromKey(publicKey: ECPublicKey): EcCurve? {
             val actual = publicKey.params
             val profile = values().firstOrNull { it.bits == actual.curve.field.fieldSize } ?: return null
+            // Before P-384/P-521 every stored key was P-256 and was used without inspecting
+            // its parameters. Keep that: a provider whose spec does not compare equal must not
+            // hide existing keys from listKeys or break signing. Generation still cannot
+            // substitute a curve, because it compares this result with the requested curve.
+            if (profile == P256) return P256
             val expected = profile.parameters
             return profile.takeIf {
                 actual.curve == expected.curve && actual.generator == expected.generator &&
