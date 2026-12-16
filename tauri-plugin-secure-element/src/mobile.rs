@@ -43,6 +43,16 @@ impl<R: Runtime> SecureElement<R> {
             .map_err(Into::into)
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) fn generate_android_key(
+        &self,
+        payload: GenerateKeyPayload,
+    ) -> crate::Result<GenerateSecureKeyResponse> {
+        self.0
+            .run_mobile_plugin("generateSecureKey", payload)
+            .map_err(Into::into)
+    }
+
     pub fn list_keys(&self, payload: ListKeysRequest) -> crate::Result<ListKeysResponse> {
         self.0
             .run_mobile_plugin("listKeys", payload)

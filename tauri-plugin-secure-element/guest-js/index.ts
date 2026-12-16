@@ -209,15 +209,23 @@ export interface GenerateSecureKeyResult {
    * after creation — not the tier that was requested. On Android this may be
    * `"integrated"` (TEE) even on a device that supports `"discrete"` (StrongBox)
    * if StrongBox creation failed, and it may be `"software"` on an emulator or a
-   * device with no TEE. Key generation does not fail on an unbacked device, so
+   * device with no TEE. By default P-256 generation permits software keys, so
    * this field is the only thing that tells you what you actually got: check it
    * with {@link isHardwareBacked} to enforce a minimum tier. */
   backing: SecureElementBacking;
 }
 
+export interface GenerateKeyOptions {
+  /** P-256 by default. P-384 and P-521 require the Android TEE. */
+  curve?: "P-256" | "P-384" | "P-521";
+  /** Reject software keys on Android. Always enforced for P-384/P-521. */
+  requireHardware?: boolean;
+}
+
 export async function generateSecureKey(
   keyName: string,
-  authMode: AuthenticationMode = "pinOrBiometric"
+  authMode: AuthenticationMode = "pinOrBiometric",
+  options: GenerateKeyOptions = {}
 ): Promise<GenerateSecureKeyResult> {
   return await invokeSecureElement<GenerateSecureKeyResult>(
     "plugin:secure-element|generate_secure_key",
@@ -225,6 +233,8 @@ export async function generateSecureKey(
       payload: {
         keyName,
         authMode,
+        curve: options.curve,
+        requireHardware: options.requireHardware,
       },
     }
   );

@@ -58,6 +58,81 @@ pub struct GenerateSecureKeyRequest {
     pub auth_mode: AuthenticationMode,
 }
 
+/// NIST signing curve. Each curve fixes the digest used by `sign_with_key`.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum EcCurve {
+    /// ECDSA with SHA-256 (all supported platforms).
+    #[default]
+    #[serde(rename = "P-256")]
+    P256,
+    /// ECDSA with SHA-384 (Android TEE).
+    #[serde(rename = "P-384")]
+    P384,
+    /// ECDSA with SHA-512 (Android TEE).
+    #[serde(rename = "P-521")]
+    P521,
+}
+
+/// Optional generation constraints. The default preserves legacy behavior.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GenerateKeyOptions {
+    pub curve: EcCurve,
+    /// On Android reject and remove a newly generated software-backed key.
+    /// P-384 and P-521 always require a verified TEE. Unsupported on other platforms.
+    pub require_hardware: bool,
+}
+
+// Keep old Rust struct literals source-compatible. JSON requests use flat fields.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct GenerateKeyPayload {
+    #[serde(flatten)]
+    pub request: GenerateSecureKeyRequest,
+    #[serde(flatten)]
+    pub options: GenerateKeyOptions,
+}
+
+#[cfg(test)]
+mod generate_key_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_payload_uses_default_options() {
+        let p: GenerateKeyPayload = serde_json::from_str(r#"{"keyName":"key"}"#).unwrap();
+        assert_eq!(p.options, GenerateKeyOptions::default());
+        assert_eq!(p.options.curve, EcCurve::P256);
+        assert!(!p.options.require_hardware);
+    }
+
+    #[test]
+    fn generation_options_reach_android_as_flat_fields() {
+        for (name, curve) in [
+            ("P-256", EcCurve::P256),
+            ("P-384", EcCurve::P384),
+            ("P-521", EcCurve::P521),
+        ] {
+            let value = serde_json::json!({"keyName":"key","authMode":"none","curve":name,"requireHardware":true});
+            let p: GenerateKeyPayload = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(
+                p.options,
+                GenerateKeyOptions {
+                    curve,
+                    require_hardware: true
+                }
+            );
+            assert_eq!(serde_json::to_value(p).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn unknown_curve_is_never_defaulted() {
+        assert!(
+            serde_json::from_str::<GenerateKeyPayload>(r#"{"keyName":"key","curve":"P-512"}"#)
+                .is_err()
+        );
+    }
+}
+
 /// Response containing the public key for the newly created key
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

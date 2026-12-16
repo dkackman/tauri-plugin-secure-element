@@ -18,7 +18,7 @@ import java.security.ProviderException
  * Android device and are covered by the integration test app.
  */
 class PluginUnitTest {
-    // ── bigIntegerTo32Bytes ──────────────────────────────────────────────────
+    // ── P-256 coordinate encoding ──────────────────────────────────────────────────
     // P-256 EC coordinates arrive from Android's KeyFactory as BigIntegers.
     // They must be normalised to exactly 32 bytes before being packed into
     // the X9.62 uncompressed point format (0x04 || X || Y).
@@ -29,7 +29,7 @@ class PluginUnitTest {
         // genuine 32 significant bytes: a leading 0x00 would make toByteArray()
         // return 31 bytes, and a high bit would add a 33rd sign byte.
         val input = BigInteger(1, ByteArray(32) { (it + 1).toByte() })
-        val result = SecureKeysPlugin.bigIntegerTo32Bytes(input)
+        val result = EcCurve.P256.coordinate(input)
         assertEquals(32, result.size)
         // The 32-byte two's-complement representation of a positive BigInteger
         // whose bytes fit in 32 bytes is its toByteArray() directly.
@@ -52,7 +52,7 @@ class PluginUnitTest {
                 it[1] = 0xFF.toByte()
             }
         val big = BigInteger(bytes33)
-        val result = SecureKeysPlugin.bigIntegerTo32Bytes(big)
+        val result = EcCurve.P256.coordinate(big)
         assertEquals(32, result.size)
         assertEquals(0xFF.toByte(), result[0])
     }
@@ -62,7 +62,7 @@ class PluginUnitTest {
         // A small coordinate value (e.g. leading zeros stripped by BigInteger)
         // must be padded back so the coordinate is at the right byte offset.
         val small = BigInteger.valueOf(0x42L)
-        val result = SecureKeysPlugin.bigIntegerTo32Bytes(small)
+        val result = EcCurve.P256.coordinate(small)
         assertEquals(32, result.size)
         // All but the last byte should be zero
         for (i in 0 until 31) assertEquals("byte $i should be 0", 0, result[i].toInt())
@@ -71,7 +71,7 @@ class PluginUnitTest {
 
     @Test
     fun `single byte value 1 is padded to 32 bytes`() {
-        val result = SecureKeysPlugin.bigIntegerTo32Bytes(BigInteger.ONE)
+        val result = EcCurve.P256.coordinate(BigInteger.ONE)
         assertEquals(32, result.size)
         assertEquals(1.toByte(), result[31])
         for (i in 0 until 31) assertEquals(0.toByte(), result[i])
@@ -79,7 +79,7 @@ class PluginUnitTest {
 
     @Test
     fun `zero is represented as 32 zero bytes`() {
-        val result = SecureKeysPlugin.bigIntegerTo32Bytes(BigInteger.ZERO)
+        val result = EcCurve.P256.coordinate(BigInteger.ZERO)
         assertEquals(32, result.size)
         assertTrue(result.all { it == 0.toByte() })
     }
@@ -90,7 +90,7 @@ class PluginUnitTest {
         // 2^256 - 2^224 + 2^192 + 2^96 - 1 (the prime p)
         // We just need to verify a 256-bit number with all high bits set works.
         val maxCoord = BigInteger(1, ByteArray(32) { 0xFF.toByte() })
-        val result = SecureKeysPlugin.bigIntegerTo32Bytes(maxCoord)
+        val result = EcCurve.P256.coordinate(maxCoord)
         assertEquals(32, result.size)
         assertTrue(result.all { it == 0xFF.toByte() })
     }
@@ -107,7 +107,7 @@ class PluginUnitTest {
                 BigInteger(1, ByteArray(32) { 0xFF.toByte() }),
             )
         for (input in inputs) {
-            val result = SecureKeysPlugin.bigIntegerTo32Bytes(input)
+            val result = EcCurve.P256.coordinate(input)
             assertEquals("Expected 32 bytes for input $input", 32, result.size)
         }
     }

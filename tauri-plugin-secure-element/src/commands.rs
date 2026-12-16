@@ -36,10 +36,13 @@ pub(crate) async fn ping<R: Runtime>(
 #[command]
 pub(crate) async fn generate_secure_key<R: Runtime>(
     app: AppHandle<R>,
-    payload: GenerateSecureKeyRequest,
+    payload: GenerateKeyPayload,
 ) -> Result<GenerateSecureKeyResponse> {
-    validate_key_name(&payload.key_name)?;
-    run_blocking(move || app.secure_element().generate_secure_key(payload)).await
+    run_blocking(move || {
+        app.secure_element()
+            .generate_secure_key_with_options(payload.request, payload.options)
+    })
+    .await
 }
 
 #[command]
