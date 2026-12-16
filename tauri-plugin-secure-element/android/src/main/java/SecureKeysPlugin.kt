@@ -191,6 +191,18 @@ class SecureKeysPlugin(
             }
 
         /**
+         * Whether a freshly generated key lacks the hardware its request demands.
+         * Every curve follows the same rule: software keys are allowed unless
+         * `requireHardware` is set, and `backing` reports what was created. A miss
+         * means this device cannot provide hardware, so generation rejects with
+         * `unsupported` rather than `internal`.
+         */
+        internal fun hardwareRequirementUnmet(
+            requireHardware: Boolean,
+            backing: String,
+        ): Boolean = requireHardware && backing == BACKING_SOFTWARE
+
+        /**
          * Checks if an exception indicates user authentication is required.
          *
          * Internal visibility (moved out of the instance so it's testable without an
@@ -444,30 +456,8 @@ class SecureKeysPlugin(
         return Base64.encodeToString(point, Base64.NO_WRAP)
     }
 
-    private fun keyInfo(entry: KeyStore.PrivateKeyEntry): KeyInfo {
-        val key = entry.privateKey
-        return KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
-    }
-
-    // The larger signing profiles are deliberately TEE-only. Recheck the actual
-    // key at use time, even after a restart or a change to the device configuration.
-    private fun verifyTeeKey(
-        entry: KeyStore.PrivateKeyEntry,
-        curve: EcCurve,
-    ) {
-        val info = keyInfo(entry)
-        check(
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
-        )
-        check(info.origin == KeyProperties.ORIGIN_GENERATED && info.keySize == curve.bits)
-        check(info.purposes == KeyProperties.PURPOSE_SIGN && info.digests.singleOrNull() == curve.digest)
-        check(entry.privateKey.encoded == null)
-    }
-
     private fun signatureFor(entry: KeyStore.PrivateKeyEntry): Signature {
         val curve = checkNotNull(EcCurve.fromKey(entry.certificate.publicKey as ECPublicKey))
-        if (curve != EcCurve.P256) verifyTeeKey(entry, curve)
         return curve.signature()
     }
 
@@ -850,10 +840,6 @@ class SecureKeysPlugin(
                 return
             }
             if (curve != EcCurve.P256) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                    invoke.reject("Verifying TEE protection requires Android 12", ErrorCodes.UNSUPPORTED)
-                    return
-                }
                 // No alias has been created yet. Only a missing curve or digest is
                 // a capability failure. Never guess from a generic KeyStore error.
                 try {
@@ -958,11 +944,9 @@ class SecureKeysPlugin(
             try {
                 val entry = checkNotNull(getKeyEntry(alias))
                 check(EcCurve.fromKey(entry.certificate.publicKey as ECPublicKey) == curve)
-                if (curve != EcCurve.P256) verifyTeeKey(entry, curve)
                 publicKeyBase64 = checkNotNull(exportPublicKeyBase64(entry))
                 backing = backingOf(alias, usedStrongBox)
-                if (curve != EcCurve.P256) check(backing == BACKING_INTEGRATED)
-                if (args.requireHardware && backing == BACKING_SOFTWARE) {
+                if (hardwareRequirementUnmet(args.requireHardware, backing)) {
                     removeCandidate(alias)
                     invoke.reject("Hardware protection unavailable", ErrorCodes.UNSUPPORTED)
                     return

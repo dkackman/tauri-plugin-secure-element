@@ -209,16 +209,16 @@ export interface GenerateSecureKeyResult {
    * after creation — not the tier that was requested. On Android this may be
    * `"integrated"` (TEE) even on a device that supports `"discrete"` (StrongBox)
    * if StrongBox creation failed, and it may be `"software"` on an emulator or a
-   * device with no TEE. By default P-256 generation permits software keys, so
+   * device with no TEE. By default generation permits software keys, so
    * this field is the only thing that tells you what you actually got: check it
    * with {@link isHardwareBacked} to enforce a minimum tier. */
   backing: SecureElementBacking;
 }
 
 export interface GenerateKeyOptions {
-  /** P-256 by default. P-384 and P-521 require the Android TEE. */
+  /** P-256 by default. P-384 and P-521 are Android only. */
   curve?: "P-256" | "P-384" | "P-521";
-  /** Reject software keys on Android. Always enforced for P-384/P-521. */
+  /** Reject software keys on Android, for every curve. */
   requireHardware?: boolean;
 }
 

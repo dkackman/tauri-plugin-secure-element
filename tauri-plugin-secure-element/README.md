@@ -302,7 +302,7 @@ Generates a new secure key in the device's secure element.
 - `keyName`: Unique name for the key
 - `authMode`: Authentication mode (`'none'`, `'pinOrBiometric'`, or `'biometricOnly'`)
 - `options.curve` selects `"P-256"` (default), `"P-384"` or `"P-521"`.
-- `options.requireHardware` (Android only, default `false`) rejects software-backed P-256 candidates and attempts to delete them. Cleanup failures surface as `internal`.
+- `options.requireHardware` (Android only, default `false`) rejects software-backed keys of any curve and attempts to delete them. Cleanup failures surface as `internal`.
 
 ```typescript
 const key = await generateSecureKey("example", "pinOrBiometric", {
@@ -311,10 +311,11 @@ const key = await generateSecureKey("example", "pinOrBiometric", {
 });
 ```
 
-Android 12+ can request P-384 and P-521 directly from the regular Android Keystore.
-These profiles always require a generated, non-exportable, sign-only TEE key with
-the exact digest. The plugin checks KeyInfo on creation and again before signing.
-There is no automatic curve fallback. Other platforms reject larger curves with
+Android can request P-384 and P-521 directly from the regular Android Keystore.
+They follow the same hardware rule as P-256: on a device without a TEE you get a
+software key reported as `backing: "software"`, unless `requireHardware` is set.
+StrongBox supports only P-256, so the best tier for the larger curves is the TEE
+(`"integrated"`). There is no automatic curve fallback. Other platforms reject larger curves with
 `unsupported` before generation, as does Android when the profile is unavailable.
 A generic provider error (`internal`) is inconclusive, even when Android wraps a
 hardware limitation. Check the result of generation for the requested key, since
@@ -458,8 +459,8 @@ left-padded with zeros to the indicated width.
 | Curve               | Coordinate width | Point size | Signing digest |
 | ------------------- | ---------------- | ---------- | -------------- |
 | P-256 (default)     | 32 bytes         | 65 bytes   | SHA-256        |
-| P-384 (Android TEE) | 48 bytes         | 97 bytes   | SHA-384        |
-| P-521 (Android TEE) | 66 bytes         | 133 bytes  | SHA-512        |
+| P-384 (Android)     | 48 bytes         | 97 bytes   | SHA-384        |
+| P-521 (Android)     | 66 bytes         | 133 bytes  | SHA-512        |
 
 ## Signature Format
 

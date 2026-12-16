@@ -56,12 +56,12 @@ pub struct GenerateSecureKeyRequest {
     /// Authentication mode for key operations (default: PinOrBiometric)
     #[serde(default)]
     pub auth_mode: AuthenticationMode,
-    /// Signing curve (default: P-256). P-384 and P-521 need the Android TEE;
+    /// Signing curve (default: P-256). P-384 and P-521 are Android only;
     /// every other platform rejects them with `unsupported`. Never substituted.
     #[serde(default)]
     pub curve: EcCurve,
     /// On Android, reject and remove a newly generated software-backed key.
-    /// P-384 and P-521 always require a verified TEE. Unsupported on other platforms.
+    /// Applies to every curve. Unsupported on other platforms.
     #[serde(default)]
     pub require_hardware: bool,
 }
@@ -73,10 +73,10 @@ pub enum EcCurve {
     #[default]
     #[serde(rename = "P-256")]
     P256,
-    /// ECDSA with SHA-384 (Android TEE).
+    /// ECDSA with SHA-384 (Android).
     #[serde(rename = "P-384")]
     P384,
-    /// ECDSA with SHA-512 (Android TEE).
+    /// ECDSA with SHA-512 (Android).
     #[serde(rename = "P-521")]
     P521,
 }

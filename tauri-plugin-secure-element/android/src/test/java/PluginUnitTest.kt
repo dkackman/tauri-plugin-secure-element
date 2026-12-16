@@ -518,4 +518,12 @@ class PluginUnitTest {
     fun `an unrelated exception is not StrongBox unavailability`() {
         assertFalse(SecureKeysPlugin.isStrongBoxUnavailable(IllegalStateException()))
     }
+
+    @Test
+    fun `hardware is required only when requireHardware is set`() {
+        assertFalse(SecureKeysPlugin.hardwareRequirementUnmet(false, "software"))
+        assertTrue(SecureKeysPlugin.hardwareRequirementUnmet(true, "software"))
+        assertFalse(SecureKeysPlugin.hardwareRequirementUnmet(true, "integrated"))
+        assertFalse(SecureKeysPlugin.hardwareRequirementUnmet(true, "discrete"))
+    }
 }
