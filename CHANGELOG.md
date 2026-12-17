@@ -10,6 +10,15 @@ together.
 
 ## [Unreleased]
 
+### Added
+
+- Android can generate P-384/SHA-384 and P-521/SHA-512 signing keys. The
+  default remains P-256. Signing and public point export use the curve of
+  the stored key.
+- Added optional Android hardware enforcement at generation
+  (`requireHardware`), applied the same way to every curve. An unavailable
+  curve fails with `unsupported`.
+
 ### Fixed
 
 - Android: the authentication prompt for a biometric-only key no longer offers

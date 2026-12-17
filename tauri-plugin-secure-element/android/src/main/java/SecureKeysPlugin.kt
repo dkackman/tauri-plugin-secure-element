@@ -40,6 +40,8 @@ class PingArgs {
 @InvokeArg
 class GenerateSecureKeyArgs {
     var keyName: String = ""
+    var curve: String = "P-256"
+    var requireHardware: Boolean = false
     var authMode: String? = null // "none", "pinOrBiometric", or "biometricOnly"
 }
 
@@ -120,33 +122,6 @@ class SecureKeysPlugin(
             if (alias.startsWith(KEY_ALIAS_PREFIX)) alias.removePrefix(KEY_ALIAS_PREFIX) else null
 
         /**
-         * Converts a BigInteger to exactly 32 bytes.
-         * Handles both cases:
-         * - BigInteger has leading zero byte (sign bit) that needs trimming
-         * - BigInteger has fewer than 32 bytes and needs left-padding with zeros
-         *
-         * Internal visibility so it can be tested without Android context.
-         */
-        internal fun bigIntegerTo32Bytes(value: java.math.BigInteger): ByteArray {
-            val bytes = value.toByteArray()
-            return when {
-                bytes.size == 32 -> {
-                    bytes
-                }
-
-                bytes.size > 32 -> {
-                    bytes.copyOfRange(bytes.size - 32, bytes.size)
-                }
-
-                else -> {
-                    val padded = ByteArray(32)
-                    System.arraycopy(bytes, 0, padded, 32 - bytes.size, bytes.size)
-                    padded
-                }
-            }
-        }
-
-        /**
          * Returns the detailed message when `isDebug`, the generic message otherwise.
          *
          * Internal visibility, and parameterized on `isDebug` rather than reading
@@ -214,6 +189,18 @@ class SecureKeysPlugin(
                 firmware -> "firmware"
                 else -> BACKING_SOFTWARE
             }
+
+        /**
+         * Whether a freshly generated key lacks the hardware its request demands.
+         * Every curve follows the same rule: software keys are allowed unless
+         * `requireHardware` is set, and `backing` reports what was created. A miss
+         * means this device cannot provide hardware, so generation rejects with
+         * `unsupported` rather than `internal`.
+         */
+        internal fun hardwareRequirementUnmet(
+            requireHardware: Boolean,
+            backing: String,
+        ): Boolean = requireHardware && backing == BACKING_SOFTWARE
 
         /**
          * Checks if an exception indicates user authentication is required.
@@ -463,26 +450,15 @@ class SecureKeysPlugin(
 
     private fun getKeyEntry(keyName: String): KeyStore.PrivateKeyEntry? = keyStore.getEntry(keyName, null) as? KeyStore.PrivateKeyEntry
 
-    /**
-     * Exports the public key in X9.62 uncompressed point format (65 bytes).
-     * Format: 0x04 + X coordinate (32 bytes) + Y coordinate (32 bytes)
-     * This matches the iOS/macOS SecKeyCopyExternalRepresentation format.
-     */
     private fun exportPublicKeyBase64(entry: KeyStore.PrivateKeyEntry): String? {
-        val publicKey = entry.certificate?.publicKey as? ECPublicKey ?: return null
-        val point = publicKey.w
+        val key = entry.certificate?.publicKey as? ECPublicKey ?: return null
+        val point = EcCurve.uncompressedPoint(key) ?: return null
+        return Base64.encodeToString(point, Base64.NO_WRAP)
+    }
 
-        // Get X and Y as byte arrays, ensuring exactly 32 bytes each
-        val xBytes = bigIntegerTo32Bytes(point.affineX)
-        val yBytes = bigIntegerTo32Bytes(point.affineY)
-
-        // Build uncompressed point: 0x04 + X + Y
-        val uncompressedPoint = ByteArray(65)
-        uncompressedPoint[0] = 0x04
-        System.arraycopy(xBytes, 0, uncompressedPoint, 1, 32)
-        System.arraycopy(yBytes, 0, uncompressedPoint, 33, 32)
-
-        return Base64.encodeToString(uncompressedPoint, Base64.NO_WRAP)
+    private fun signatureFor(entry: KeyStore.PrivateKeyEntry): Signature {
+        val curve = checkNotNull(EcCurve.fromKey(entry.certificate.publicKey as ECPublicKey))
+        return curve.signature()
     }
 
     private fun checkKeyNotExists(
@@ -558,13 +534,14 @@ class SecureKeysPlugin(
         alias: String,
         authMode: String,
         useSecureElement: Boolean,
+        curve: EcCurve,
     ): KeyGenParameterSpec =
         KeyGenParameterSpec
             .Builder(
                 alias,
-                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
-            ).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
+                if (curve == EcCurve.P256) KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY else KeyProperties.PURPOSE_SIGN,
+            ).setAlgorithmParameterSpec(ECGenParameterSpec(curve.parameterName))
+            .setDigests(curve.digest)
             .apply {
                 when (authMode) {
                     "none" -> {
@@ -845,23 +822,38 @@ class SecureKeysPlugin(
         }
     }
 
+    private fun removeCandidate(alias: String) {
+        if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+        check(!keyStore.containsAlias(alias))
+    }
+
     @Command
+    @Synchronized
     fun generateSecureKey(invoke: Invoke) {
         try {
-            // NB: deliberately no hardware-availability gate here. A device without a
-            // TEE (notably the emulator) can still create a working keystore key, and
-            // refusing it made Android the only platform that failed outright where
-            // iOS/macOS and Windows succeed and report what they got. The tier the key
-            // actually landed in is reported back as `backing`; callers that require
-            // hardware protection enforce that themselves.
             val args = invoke.parseArgs(GenerateSecureKeyArgs::class.java)
+            if (!checkKeyNotExists(args.keyName, "generateSecureKey", invoke)) return
 
-            if (!checkKeyNotExists(args.keyName, "generateSecureKey", invoke)) {
+            val curve = EcCurve.values().firstOrNull { it.wireName == args.curve }
+            if (curve == null) {
+                invoke.reject("Invalid signing curve", ErrorCodes.VALIDATION)
                 return
             }
-
-            // Check if Secure Element (StrongBox) is supported upfront
-            val useSecureElement = strongBoxSupported
+            if (curve != EcCurve.P256) {
+                // No alias has been created yet. Only a missing curve or digest is
+                // a capability failure. Never guess from a generic KeyStore error.
+                try {
+                    curve.parameters
+                    curve.signature()
+                } catch (e: java.security.NoSuchAlgorithmException) {
+                    invoke.reject("Signing algorithm unavailable", ErrorCodes.UNSUPPORTED)
+                    return
+                } catch (e: java.security.spec.InvalidParameterSpecException) {
+                    invoke.reject("EC parameters unavailable", ErrorCodes.UNSUPPORTED)
+                    return
+                }
+            }
+            val useSecureElement = curve == EcCurve.P256 && strongBoxSupported
             val authMode = args.authMode ?: "pinOrBiometric"
 
             // Validate authentication mode requirements
@@ -905,7 +897,7 @@ class SecureKeysPlugin(
                 KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
 
             val alias = aliasFor(args.keyName)
-            var keyGenParameterSpec = buildKeyGenParameterSpec(alias, authMode, useSecureElement)
+            var keyGenParameterSpec = buildKeyGenParameterSpec(alias, authMode, useSecureElement, curve)
 
             // Track whether we successfully used StrongBox
             var usedStrongBox = useSecureElement
@@ -927,16 +919,8 @@ class SecureKeysPlugin(
                         "Reason: ${e.message ?: e.javaClass.simpleName}",
                 )
 
-                // Clean up any partial key entry left by the failed StrongBox attempt
-                try {
-                    keyStore.deleteEntry(alias)
-                } catch (deleteEx: Exception) {
-                    logWarn(
-                        "generateSecureKey: failed to clean up partial StrongBox key",
-                        "generateSecureKey: Failed to clean up partial StrongBox key",
-                        deleteEx,
-                    )
-                }
+                // Never retry over a partial key if cleanup failed.
+                removeCandidate(alias)
 
                 // Create a new KeyPairGenerator instance since it can't be reinitialized
                 keyPairGenerator =
@@ -945,7 +929,7 @@ class SecureKeysPlugin(
                         "AndroidKeyStore",
                     )
 
-                keyGenParameterSpec = buildKeyGenParameterSpec(alias, authMode, false)
+                keyGenParameterSpec = buildKeyGenParameterSpec(alias, authMode, false, curve)
 
                 keyPairGenerator.initialize(keyGenParameterSpec)
                 keyPairGenerator.generateKeyPair()
@@ -953,20 +937,24 @@ class SecureKeysPlugin(
                 Log.i(TAG, "generateSecureKey: Key created with TEE backing (StrongBox fallback)")
             }
 
-            // Get the public key
-            val entry =
-                getKeyEntry(alias)
-                    ?: throw Exception("Failed to get key entry after key generation")
-
-            val publicKeyBase64 =
-                exportPublicKeyBase64(entry)
-                    ?: throw Exception("Failed to get public key after key generation")
-
-            // Report the tier the key actually landed in, read back from the key
-            // itself. `usedStrongBox` only records what was requested and whether the
-            // StrongBox attempt threw — it cannot tell TEE from software, so trusting
-            // it would label a software key "integrated".
-            val backing = backingOf(alias, usedStrongBox)
+            // The alias was absent on entry and plugin mutations are serialized.
+            // If inspection fails, remove this uncommitted candidate before rejecting.
+            val publicKeyBase64: String
+            val backing: String
+            try {
+                val entry = checkNotNull(getKeyEntry(alias))
+                check(EcCurve.fromKey(entry.certificate.publicKey as ECPublicKey) == curve)
+                publicKeyBase64 = checkNotNull(exportPublicKeyBase64(entry))
+                backing = backingOf(alias, usedStrongBox)
+                if (hardwareRequirementUnmet(args.requireHardware, backing)) {
+                    removeCandidate(alias)
+                    invoke.reject("Hardware protection unavailable", ErrorCodes.UNSUPPORTED)
+                    return
+                }
+            } catch (e: Exception) {
+                removeCandidate(alias)
+                throw e
+            }
             if (usedStrongBox && backing != BACKING_DISCRETE) {
                 Log.w(TAG, "generateSecureKey: StrongBox requested but key reports backing=$backing")
             }
@@ -1105,7 +1093,7 @@ class SecureKeysPlugin(
         val signature: Signature
         val cryptoObject: BiometricPrompt.CryptoObject
         try {
-            signature = Signature.getInstance("SHA256withECDSA").apply { initSign(entry.privateKey) }
+            signature = signatureFor(entry).apply { initSign(entry.privateKey) }
             cryptoObject = BiometricPrompt.CryptoObject(signature)
         } catch (e: Exception) {
             val detailedMessage = "Failed to initialize signature for authentication: ${e.message}"
@@ -1231,11 +1219,8 @@ class SecureKeysPlugin(
                         return
                     }
 
-            // Initialize the signature object
-            // Note: Android's SHA256withECDSA hashes the data internally,
-            // while iOS hashes first then signs the digest.
-            // Both approaches produce valid ECDSA signatures.
-            val signature = Signature.getInstance("SHA256withECDSA")
+            // The signature provider hashes the original bytes exactly once.
+            val signature = signatureFor(entry)
 
             // Try to sign directly first - this will work for keys that don't require auth
             // For auth-required keys, this will throw UserNotAuthenticatedException
@@ -1401,6 +1386,7 @@ class SecureKeysPlugin(
     }
 
     /** The deletion itself, after any authentication gate has been satisfied. */
+    @Synchronized
     private fun performDeleteKey(
         args: DeleteKeyArgs,
         invoke: Invoke,

@@ -48,7 +48,7 @@ pub struct PingResponse {
 }
 
 /// Request to generate a new non-ephemeral key in the Secure Enclave
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateSecureKeyRequest {
     /// The name/identifier for this key. Must be unique.
@@ -56,6 +56,64 @@ pub struct GenerateSecureKeyRequest {
     /// Authentication mode for key operations (default: PinOrBiometric)
     #[serde(default)]
     pub auth_mode: AuthenticationMode,
+    /// Signing curve (default: P-256). P-384 and P-521 are Android only;
+    /// every other platform rejects them with `unsupported`. Never substituted.
+    #[serde(default)]
+    pub curve: EcCurve,
+    /// On Android, reject and remove a newly generated software-backed key.
+    /// Applies to every curve. Unsupported on other platforms.
+    #[serde(default)]
+    pub require_hardware: bool,
+}
+
+/// NIST signing curve. Each curve fixes the digest used by `sign_with_key`.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum EcCurve {
+    /// ECDSA with SHA-256 (all supported platforms).
+    #[default]
+    #[serde(rename = "P-256")]
+    P256,
+    /// ECDSA with SHA-384 (Android).
+    #[serde(rename = "P-384")]
+    P384,
+    /// ECDSA with SHA-512 (Android).
+    #[serde(rename = "P-521")]
+    P521,
+}
+
+#[cfg(test)]
+mod generate_key_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_request_defaults_to_p256_without_hardware_requirement() {
+        let r: GenerateSecureKeyRequest = serde_json::from_str(r#"{"keyName":"key"}"#).unwrap();
+        assert_eq!(r.curve, EcCurve::P256);
+        assert!(!r.require_hardware);
+    }
+
+    #[test]
+    fn curve_and_hardware_requirement_reach_the_platform_as_flat_fields() {
+        for (name, curve) in [
+            ("P-256", EcCurve::P256),
+            ("P-384", EcCurve::P384),
+            ("P-521", EcCurve::P521),
+        ] {
+            let value = serde_json::json!({"keyName":"key","authMode":"none","curve":name,"requireHardware":true});
+            let r: GenerateSecureKeyRequest = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(r.curve, curve);
+            assert!(r.require_hardware);
+            assert_eq!(serde_json::to_value(r).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn unknown_curve_is_never_defaulted() {
+        assert!(serde_json::from_str::<GenerateSecureKeyRequest>(
+            r#"{"keyName":"key","curve":"P-512"}"#
+        )
+        .is_err());
+    }
 }
 
 /// Response containing the public key for the newly created key

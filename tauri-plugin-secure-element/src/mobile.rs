@@ -38,6 +38,14 @@ impl<R: Runtime> SecureElement<R> {
         &self,
         payload: GenerateSecureKeyRequest,
     ) -> crate::Result<GenerateSecureKeyResponse> {
+        crate::validation::validate_generate_request(&payload)?;
+        self.create_platform_key(payload)
+    }
+
+    fn create_platform_key(
+        &self,
+        payload: GenerateSecureKeyRequest,
+    ) -> crate::Result<GenerateSecureKeyResponse> {
         self.0
             .run_mobile_plugin("generateSecureKey", payload)
             .map_err(Into::into)

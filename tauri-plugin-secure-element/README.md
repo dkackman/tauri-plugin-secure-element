@@ -293,7 +293,7 @@ if (caps.canEnforceBiometricOnly) {
 }
 ```
 
-### `generateSecureKey(keyName: string, authMode?: AuthenticationMode)`
+### `generateSecureKey(keyName: string, authMode?: AuthenticationMode, options?: GenerateKeyOptions)`
 
 Generates a new secure key in the device's secure element.
 
@@ -301,6 +301,28 @@ Generates a new secure key in the device's secure element.
 
 - `keyName`: Unique name for the key
 - `authMode`: Authentication mode (`'none'`, `'pinOrBiometric'`, or `'biometricOnly'`)
+- `options.curve` selects `"P-256"` (default), `"P-384"` or `"P-521"`.
+- `options.requireHardware` (Android only, default `false`) rejects software-backed keys of any curve and attempts to delete them. Cleanup failures surface as `internal`.
+
+```typescript
+const key = await generateSecureKey("example", "pinOrBiometric", {
+  curve: "P-521",
+  requireHardware: true,
+});
+```
+
+Android can request P-384 and P-521 directly from the regular Android Keystore.
+They follow the same hardware rule as P-256: on a device without a TEE you get a
+software key reported as `backing: "software"`, unless `requireHardware` is set.
+StrongBox supports only P-256, so the best tier for the larger curves is the TEE
+(`"integrated"`). There is no automatic curve fallback. Other platforms reject larger curves with
+`unsupported` before generation, as does Android when the profile is unavailable.
+A generic provider error (`internal`) is inconclusive, even when Android wraps a
+hardware limitation. Check the result of generation for the requested key, since
+`checkSecureElementSupport()` describes the device's strongest tier across curves.
+In Rust, set the same fields on the request:
+`generate_secure_key(GenerateSecureKeyRequest { key_name, curve: EcCurve::P521, require_hardware: true, ..Default::default() })`.
+Keep bindings and native code on matching versions as older plugins may ignore new options.
 
 **Returns:** `Promise<GenerateSecureKeyResult>`
 
@@ -313,7 +335,7 @@ interface GenerateSecureKeyResult {
 }
 ```
 
-The `backing` field reflects the tier that was **actually used**, not just what the device supports. This matters on Android: if the device has StrongBox (`"discrete"`) but key creation fails (e.g. quota exceeded), the plugin falls back to TEE (`"integrated"`) and `backing` will reflect that. On all other platforms, `backing` always matches `checkSecureElementSupport().strongest`.
+The `backing` field reflects the tier that was **actually used**, not just what the device supports. This matters on Android: when P-256 is requested and StrongBox (`"discrete"`) is unavailable, the plugin falls back to TEE (`"integrated"`) and `backing` will reflect that. On all other platforms, `backing` always matches `checkSecureElementSupport().strongest`.
 
 **Enforcing a minimum tier:**
 
@@ -370,7 +392,7 @@ Signs data using a key stored in the secure element.
 
 **Returns:** `Promise<Uint8Array>` - DER-encoded ECDSA signature
 
-**Important:** The plugin automatically hashes your data with SHA-256 before signing. Pass raw data, not a pre-computed hash. See [Signature Format](#signature-format) for details.
+**Important:** The plugin automatically hashes your data according to the signing curve. Pass raw data, not a pre-computed hash. See [Signature Format](#signature-format) for details.
 
 **On `reason`:** for a key created with `pinOrBiometric` or `biometricOnly`, this call
 raises an authentication prompt. The plugin cannot show the user the bytes being signed —
@@ -430,24 +452,24 @@ device credential approved the deletion.
 
 ## Public Key Format
 
-Public keys are returned as base64-encoded strings in **X9.62 uncompressed point format** (65 bytes), consistent across all platforms:
+Public keys are base64-encoded **X9.62 uncompressed points**. Each point starts
+with `0x04`, followed by the unsigned X and Y coordinates, each big-endian and
+left-padded with zeros to the indicated width.
 
-| Byte(s) | Content                 |
-| ------- | ----------------------- |
-| 0       | `0x04` (uncompressed)   |
-| 1-32    | X coordinate (32 bytes) |
-| 33-64   | Y coordinate (32 bytes) |
-
-All keys use the **secp256r1 (P-256)** elliptic curve.
+| Curve               | Coordinate width | Point size | Signing digest |
+| ------------------- | ---------------- | ---------- | -------------- |
+| P-256 (default)     | 32 bytes         | 65 bytes   | SHA-256        |
+| P-384 (Android)     | 48 bytes         | 97 bytes   | SHA-384        |
+| P-521 (Android)     | 66 bytes         | 133 bytes  | SHA-512        |
 
 ## Signature Format
 
 ### Hashing Convention
 
-**The plugin automatically hashes your data with SHA-256 before signing.** This is handled internally on all platforms:
+**The plugin automatically hashes your data according to the signing curve.** This is handled internally on all platforms:
 
 - **iOS/macOS**: Hashes data, then signs with `.ecdsaSignatureDigestX962SHA256`
-- **Android**: Uses `SHA256withECDSA` which hashes internally
+- **Android**: Uses `SHA256withECDSA`, `SHA384withECDSA` or `SHA512withECDSA` according to the stored key
 - **Windows**: Explicitly hashes with SHA-256 before calling `NCryptSignHash`
 
 **Do not pre-hash your data.** Pass the raw data to `signWithKey()` and the plugin handles hashing.
@@ -465,7 +487,7 @@ SEQUENCE {
 
 ### Verifying Signatures
 
-To verify a signature produced by this plugin:
+For P-384 and P-521 use the curve and digest in the table above. The following verification examples use the default P-256 profile.
 
 1. Use the **raw original data** (not hashed)
 2. Use an **ECDSA-SHA256** verification algorithm (the verifier will hash internally)
@@ -776,9 +798,9 @@ version bump is required to break any of the following:
   grants.
 - **Key compatibility** — keys generated by any 1.x release remain listable, usable for
   signing, and deletable by every later 1.x release on the same platform.
-- **Output formats** — public keys stay X9.62 uncompressed P-256 points (base64, see
+- **Output formats** — public keys stay X9.62 uncompressed points (base64, see
   [Public Key Format](#public-key-format)), signatures stay DER-encoded ECDSA over the
-  SHA-256 convention described in [Signature Format](#signature-format).
+  curve-specific digest described in [Signature Format](#signature-format).
 
 Not covered by semver: the wording of error `message` strings (only `code` values are
 contractual), the exact text of OS authentication prompts, and the minimum supported

@@ -411,6 +411,14 @@ impl<R: Runtime> SecureElement<R> {
         &self,
         payload: GenerateSecureKeyRequest,
     ) -> crate::Result<GenerateSecureKeyResponse> {
+        crate::validation::validate_generate_request(&payload)?;
+        self.create_platform_key(payload)
+    }
+
+    fn create_platform_key(
+        &self,
+        payload: GenerateSecureKeyRequest,
+    ) -> crate::Result<GenerateSecureKeyResponse> {
         #[cfg(target_os = "macos")]
         {
             use std::ffi::CString;
